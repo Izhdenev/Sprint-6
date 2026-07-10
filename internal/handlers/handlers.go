@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -9,7 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/Yandex-Practicum/go1fl-sprint6-final/internal/service" // замените на реальный путь к вашему пакету service
+	"github.com/Yandex-Practicum/go1fl-sprint6-final/internal/service"
 )
 
 func IndexHandler(w http.ResponseWriter, r *http.Request) {
@@ -28,6 +29,7 @@ func IndexHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write(data)
 }
+
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -74,10 +76,14 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 
 	inputString := string(data)
 
+	originalText := inputString
+
 	result, err := service.DetectAndConvert(inputString)
 	if err != nil {
 		log.Printf("[ERROR] DetectAndConvert failed: %v", err)
-		http.Error(w, "Ошибка конвертации: "+err.Error(), http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
 
@@ -85,7 +91,6 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 
 	if len(result) == 0 {
 		log.Println("[WARN] Результат пустой — возможно, нет поддерживаемых символов")
-
 	}
 
 	timestamp := time.Now().UTC().Format("20060102_150405")
@@ -97,7 +102,9 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 	outputDir := "./uploads"
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		log.Printf("MkdirAll error: %v", err)
-		http.Error(w, "Не удалось подготовить папку для файлов", http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Не удалось подготовить папку для файлов"})
 		return
 	}
 	outputFilename := fmt.Sprintf("%s%s", timestamp, ext)
@@ -105,20 +112,35 @@ func UploadHandler(w http.ResponseWriter, r *http.Request) {
 	wd, _ := os.Getwd()
 	log.Printf("DEBUG: working dir = %s, output path = %s", wd, outputFilename)
 
-	outFile, err := os.Create(outputFilename)
+	outFile, err := os.Create(filepath.Join(outputDir, outputFilename))
 	if err != nil {
 		log.Printf("Ошибка создания выходного файла: %v", err)
-		http.Error(w, "Ошибка создания файла результата", http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Ошибка создания файла результата"})
 		return
 	}
 	defer outFile.Close()
 
 	if _, err := outFile.Write([]byte(result)); err != nil {
 		log.Printf("Ошибка записи в выходной файл: %v", err)
-		http.Error(w, "Ошибка записи файла результата", http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "Ошибка записи файла результата"})
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	fmt.Fprintf(w, "Конвертация выполнена успешно.\nРезультат сохранён в файле: %s\n\nКонвертированная строка:\n%s", outputFilename, result)
+	response := struct {
+		Original string `json:"original"`
+		Result   string `json:"result"`
+	}{
+		Original: originalText,
+		Result:   result,
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		log.Printf("Ошибка кодирования JSON ответа: %v", err)
+	}
 }
