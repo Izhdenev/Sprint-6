@@ -67,10 +67,13 @@ func morseToTextStrict(init string) (string, error) {
 
 func textToMorseStrict(text string) (string, error) {
 	var lastErr error
+
 	handler := func(err error) string {
 		if e, ok := err.(morse.ErrNoEncoding); ok {
-			lastErr = fmt.Errorf("невозможно закодировать символ: %q", e.Text)
-		} else {
+			if lastErr == nil {
+				lastErr = fmt.Errorf("невозможно закодировать символ: %q", e.Text)
+			}
+		} else if lastErr == nil {
 			lastErr = err
 		}
 		return ""
@@ -84,21 +87,23 @@ func textToMorseStrict(text string) (string, error) {
 		morse.WithHandler(handler),
 	)
 
-	var resultParts []string
+	var words []string
 	currentWord := make([]rune, 0)
 
 	for _, ch := range text {
-		chUpper := unicode.ToUpper(ch)
-
-		if ch == ' ' || ch == '\t' || ch == '\n' {
+		if unicode.IsSpace(ch) {
 			if len(currentWord) > 0 {
-				wordStr := string(currentWord)
-				wordMorse := c.ToMorse(wordStr)
-				resultParts = append(resultParts, wordMorse)
+				words = append(words, c.ToMorse(string(currentWord)))
 				currentWord = currentWord[:0]
 			}
+			continue
+		}
 
-			resultParts = append(resultParts, "   ")
+		chUpper := unicode.ToUpper(ch)
+
+		isCyrillic := chUpper >= 'А' && chUpper <= 'я'
+
+		if !isCyrillic {
 			continue
 		}
 
@@ -106,19 +111,17 @@ func textToMorseStrict(text string) (string, error) {
 	}
 
 	if len(currentWord) > 0 {
-		wordStr := string(currentWord)
-		wordMorse := c.ToMorse(wordStr)
-		resultParts = append(resultParts, wordMorse)
+		words = append(words, c.ToMorse(string(currentWord)))
 	}
 
 	if lastErr != nil {
 		return "", lastErr
 	}
 
-	result := strings.Join(resultParts, "")
+	result := strings.Join(words, "   ")
 
-	if strings.TrimSpace(text) != "" && strings.TrimSpace(result) == "" {
-		return "", fmt.Errorf("пустой результат при кодировании текста: %q", text)
+	if strings.TrimSpace(text) != "" && result == "" {
+		return "", fmt.Errorf("пустой результат при кодировании текста")
 	}
 
 	return result, nil
